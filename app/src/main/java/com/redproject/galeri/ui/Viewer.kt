@@ -1,0 +1,444 @@
+package com.redproject.galeri.ui
+
+import android.text.format.Formatter
+import android.view.Gravity
+import android.widget.FrameLayout
+import android.widget.MediaController
+import android.widget.VideoView
+import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import coil3.compose.AsyncImage
+import com.redproject.galeri.AppState
+import com.redproject.galeri.Screen
+import com.redproject.galeri.Source
+import com.redproject.galeri.data.Media
+import com.redproject.galeri.data.Thumb
+import com.redproject.galeri.data.Viewable
+import com.redproject.galeri.data.formatDay
+import com.redproject.galeri.data.formatDuration
+import com.redproject.galeri.data.formatFull
+import com.redproject.galeri.data.formatTime
+import com.redproject.galeri.vault.VaultEntry
+import com.redproject.galeri.vault.VaultImage
+import kotlinx.coroutines.launch
+import java.io.File
+import kotlin.math.abs
+
+private fun fullModel(item: Viewable): Any = when (item) {
+    is Media -> item.uri
+    is VaultEntry -> VaultImage(item.id, thumb = false)
+    else -> Unit
+}
+
+private fun thumbModel(item: Viewable, px: Int): Any = when (item) {
+    is Media -> Thumb(item.uri, px)
+    is VaultEntry -> VaultImage(item.id, thumb = true)
+    else -> Unit
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ViewerScreen(state: AppState, screen: Screen.Viewer) {
+    val ctx = LocalContext.current
+    val source = screen.source
+    val inVault = source == Source.Vault
+    val gallery = state.visibleMedia
+    val entries = state.vault.entries
+    val items: List<Viewable> = remember(source, gallery, entries) {
+        when (source) {
+            Source.All -> gallery
+            is Source.Album -> gallery.filter { it.bucketId == source.bucketId }
+            Source.Vault -> entries
+        }
+    }
+    if (items.isEmpty()) {
+        LaunchedEffect(Unit) { state.pop() }
+        Box(Modifier.fillMaxSize().background(Color.Black))
+        return
+    }
+
+    val pager = rememberPagerState(initialPage = screen.start.coerceIn(0, items.lastIndex)) { items.size }
+    var chrome by remember { mutableStateOf(true) }
+    var info by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val current = items[pager.currentPage.coerceIn(0, items.lastIndex)]
+
+    ImmersiveBars(hidden = !chrome)
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        HorizontalPager(
+            state = pager,
+            modifier = Modifier.fillMaxSize(),
+            beyondViewportPageCount = 1,
+            key = { items[it].key },
+        ) { page ->
+            val item = items[page]
+            val isCurrent = pager.settledPage == page
+            if (item.isVideo) VideoPage(state, item, isCurrent) { chrome = !chrome }
+            else ZoomableImage(fullModel(item), isCurrent) { chrome = !chrome }
+        }
+
+        AnimatedVisibility(chrome, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .statusBarsPadding()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton({ state.pop() }) { Icon(Ic.Back, "Kembali", tint = Color.White) }
+                Column(Modifier.weight(1f)) {
+                    Text(formatDay(current.date), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "${formatTime(current.date)} · ${pager.currentPage + 1} dari ${items.size}",
+                        color = Color(0xFFC7C7CC),
+                        fontSize = 12.sp,
+                    )
+                }
+                IconButton({ info = true }) { Icon(Ic.Info, "Info", tint = Color.White) }
+            }
+        }
+
+        AnimatedVisibility(chrome, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .navigationBarsPadding()
+                    .padding(top = 8.dp, bottom = 10.dp),
+                horizontalArrangement = Arrangement.SpaceAround,
+            ) {
+                if (inVault) {
+                    val e = current as VaultEntry
+                    ViewerAction(Ic.Share, "Bagikan") { state.vaultShare(ctx, listOf(e)) }
+                    ViewerAction(Ic.Unlock, "Keluarkan") { state.vaultRestore(listOf(e)) }
+                    ViewerAction(Ic.Delete, "Hapus", Color(0xFFFCA5A5)) { confirmDelete = true }
+                } else {
+                    val m = current as Media
+                    ViewerAction(Ic.Share, "Bagikan") { state.share(ctx, listOf(m)) }
+                    ViewerAction(Ic.Edit, "Edit") { state.edit(ctx, m) }
+                    ViewerAction(Ic.Delete, "Hapus", Color(0xFFFCA5A5)) { state.delete(listOf(m)) }
+                }
+            }
+        }
+
+        SnackbarHost(
+            state.snackbar,
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 76.dp),
+        )
+    }
+
+    if (info) {
+        ModalBottomSheet(onDismissRequest = { info = false }) {
+            DetailsContent(current, inVault)
+        }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Hapus permanen?") },
+            text = { Text("Item ini akan dihapus dari perangkat dan tidak bisa dipulihkan.") },
+            confirmButton = {
+                TextButton({
+                    confirmDelete = false
+                    state.vaultDelete(listOf(current as VaultEntry))
+                }) { Text("Hapus") }
+            },
+            dismissButton = { TextButton({ confirmDelete = false }) { Text("Batal") } },
+        )
+    }
+}
+
+@Composable
+private fun ViewerAction(icon: ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .widthIn(min = 72.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, null, tint = tint)
+        Spacer(Modifier.height(4.dp))
+        Text(label, color = tint, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun DetailsContent(item: Viewable, inVault: Boolean) {
+    val ctx = LocalContext.current
+    val rows = buildList {
+        add("Nama" to item.name)
+        add("Tanggal" to formatFull(item.date))
+        add("Ukuran" to Formatter.formatShortFileSize(ctx, item.size))
+        if (item.width > 0 && item.height > 0) add("Resolusi" to "${item.width} × ${item.height}")
+        if (item.isVideo && item.duration > 0) add("Durasi" to formatDuration(item.duration))
+        add("Tipe" to item.mime)
+        when (item) {
+            is Media -> add("Folder" to item.relPath.ifBlank { item.bucket })
+            is VaultEntry -> add("Lokasi" to "Terenkripsi")
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp)) {
+        Text("Detail", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        rows.forEach { (label, value) ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(0.35f))
+                Text(value, textAlign = TextAlign.End, fontWeight = FontWeight.Medium, modifier = Modifier.weight(0.65f))
+            }
+            HorizontalDivider()
+        }
+        if (inVault) Spacer(Modifier.height(4.dp))
+    }
+}
+
+/** Status bar putih di atas latar hitam; sembunyikan bar sistem saat kontrol disembunyikan. */
+@Composable
+private fun ImmersiveBars(hidden: Boolean) {
+    val window = LocalActivity.current?.window ?: return
+    val view = LocalView.current
+    val controller = remember(window, view) { WindowCompat.getInsetsController(window, view) }
+    DisposableEffect(controller) {
+        val light = controller.isAppearanceLightStatusBars
+        val lightNav = controller.isAppearanceLightNavigationBars
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        onDispose {
+            controller.isAppearanceLightStatusBars = light
+            controller.isAppearanceLightNavigationBars = lightNav
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    LaunchedEffect(hidden) {
+        if (hidden) controller.hide(WindowInsetsCompat.Type.systemBars())
+        else controller.show(WindowInsetsCompat.Type.systemBars())
+    }
+}
+
+private fun clampOffset(o: Offset, scale: Float, size: IntSize): Offset {
+    val mx = size.width * (scale - 1f) / 2f
+    val my = size.height * (scale - 1f) / 2f
+    return Offset(o.x.coerceIn(-mx, mx), o.y.coerceIn(-my, my))
+}
+
+/**
+ * Pinch zoom + geser + ketuk dua kali. Saat tidak di-zoom (atau sudah mentok di tepi),
+ * gerakan satu jari dibiarkan lewat supaya pager bisa swipe ke foto berikutnya.
+ */
+@Composable
+private fun ZoomableImage(model: Any, isCurrent: Boolean, onTap: () -> Unit) {
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(isCurrent) {
+        if (!isCurrent) {
+            scale = 1f; offset = Offset.Zero
+        }
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { onTap() },
+                    onDoubleTap = { p ->
+                        val fromS = scale
+                        val fromO = offset
+                        val toS = if (scale > 1.05f) 1f else 2.5f
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val toO = if (toS == 1f) Offset.Zero else clampOffset((center - p) * (toS - 1f), toS, size)
+                        scope.launch {
+                            animate(0f, 1f, animationSpec = tween(220)) { v, _ ->
+                                scale = fromS + (toS - fromS) * v
+                                offset = fromO + (toO - fromO) * v
+                            }
+                        }
+                    },
+                )
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.count { it.pressed }
+                        if (pressed >= 1 && (pressed >= 2 || scale > 1.01f)) {
+                            val zoom = event.calculateZoom()
+                            val pan = event.calculatePan()
+                            val centroid = event.calculateCentroid(useCurrent = true)
+                            val newScale = (scale * zoom).coerceIn(1f, 6f)
+                            val q = centroid - Offset(size.width / 2f, size.height / 2f)
+                            val raw = q - (q - offset) * (newScale / scale) + pan
+                            val clamped = clampOffset(raw, newScale, size)
+                            val atEdge = pressed == 1 && abs(clamped.x - raw.x) > 0.5f && abs(pan.x) > abs(pan.y)
+                            scale = newScale
+                            offset = if (newScale <= 1.001f) Offset.Zero else clamped
+                            if (!atEdge) event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
+            },
+    ) {
+        AsyncImage(
+            model = model,
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offset.x
+                    translationY = offset.y
+                },
+        )
+    }
+}
+
+/** Video diputar pakai VideoView bawaan Android (tanpa library pemutar tambahan). */
+@Composable
+private fun VideoPage(state: AppState, item: Viewable, isCurrent: Boolean, onTap: () -> Unit) {
+    var playing by remember { mutableStateOf(false) }
+    LaunchedEffect(isCurrent) { if (!isCurrent) playing = false }
+
+    if (!playing) {
+        Box(
+            Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) },
+            contentAlignment = Alignment.Center,
+        ) {
+            AsyncImage(
+                model = thumbModel(item, 720),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                Modifier
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable { playing = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Ic.Play, "Putar video", Modifier.size(30.dp), tint = Color.White)
+            }
+        }
+        return
+    }
+
+    val src by produceState<Any?>(null, item) {
+        value = when (item) {
+            is Media -> item.uri
+            is VaultEntry -> runCatching { state.decryptForPlayback(item) }.getOrNull()
+            else -> null
+        }
+    }
+    val s = src
+    if (s == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White) }
+        return
+    }
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { c ->
+            val video = VideoView(c)
+            val controller = MediaController(c)
+            controller.setAnchorView(video)
+            video.setMediaController(controller)
+            video.setOnPreparedListener { video.start() }
+            FrameLayout(c).apply {
+                addView(video, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+                tag = video
+            }
+        },
+        update = { frame ->
+            val video = frame.tag as VideoView
+            if (video.getTag(VIDEO_SRC_TAG) != s) {
+                video.setTag(VIDEO_SRC_TAG, s)
+                when (s) {
+                    is android.net.Uri -> video.setVideoURI(s)
+                    is File -> video.setVideoPath(s.path)
+                }
+            }
+        },
+        onRelease = { frame -> (frame.tag as? VideoView)?.stopPlayback() },
+    )
+}
+
+private const val VIDEO_SRC_TAG = 0x7f0a0001
