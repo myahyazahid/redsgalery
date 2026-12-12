@@ -74,6 +74,14 @@ object Ic {
         )
     }
     val Play by lazy { fill("play", "M7 4l13 8-13 8z") }
+    val Pause by lazy { fill("pause", "M6 5h4v14H6z", "M14 5h4v14h-4z") }
+    val Rotate by lazy {
+        stroke(
+            "rotate",
+            "M5 9h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z",
+            "M7 5.5C10 2.5 14.5 2.5 17 5M17 2v3h-3",
+        )
+    }
     val Check by lazy { stroke("check", "M5 12l5 5 9-10") }
     val Plus by lazy { stroke("plus", "M12 5v14M5 12h14") }
     val Restore by lazy { stroke("restore", "M3 12a9 9 0 1 0 2.6-6.4L3 8", "M3 3v5h5") }

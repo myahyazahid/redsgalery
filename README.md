@@ -9,7 +9,8 @@ minSdk 29 (Android 10), targetSdk 36. APK release sekitar 2,5 MB.
   setelah 120 item terbaca), thumbnail kecil dari cache MediaStore (`loadThumbnail`).
 - **Album**: per folder (bucket), sampul = item terbaru.
 - **Viewer layar penuh**: swipe kiri-kanan, pinch zoom, ketuk dua kali untuk zoom, ketuk sekali untuk
-  menyembunyikan kontrol. Video diputar dengan `VideoView` bawaan.
+  menyembunyikan kontrol. Video diputar dengan `VideoView` bawaan; kontrol tersembunyi otomatis setelah
+  3 detik, dan tombol putar layar di bar atas memindahkan ke landscape.
 - **Pilih banyak** (tekan lama): bagikan, pilih semua, hapus. Hapus punya **Urungkan**:
   Android 11+ memakai Sampah sistem (dipulihkan lewat menu ⋮ > Sampah, otomatis hilang setelah 30 hari);
   Android 10 menunda penghapusan sampai snackbar lewat.

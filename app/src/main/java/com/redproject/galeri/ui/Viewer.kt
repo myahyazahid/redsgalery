@@ -1,9 +1,10 @@
 package com.redproject.galeri.ui
 
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.text.format.Formatter
 import android.view.Gravity
 import android.widget.FrameLayout
-import android.widget.MediaController
 import android.widget.VideoView
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,6 +45,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,6 +55,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -67,6 +72,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -91,6 +97,7 @@ import com.redproject.galeri.data.formatFull
 import com.redproject.galeri.data.formatTime
 import com.redproject.galeri.vault.VaultEntry
 import com.redproject.galeri.vault.VaultImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.abs
@@ -134,7 +141,22 @@ fun ViewerScreen(state: AppState, screen: Screen.Viewer) {
     var confirmDelete by remember { mutableStateOf(false) }
     val current = items[pager.currentPage.coerceIn(0, items.lastIndex)]
 
+    // Status putar hanya milik video di halaman yang sedang tampil; ganti halaman = mulai dari awal.
+    val settledKey = items[pager.settledPage.coerceIn(0, items.lastIndex)].key
+    val playback = remember(settledKey) { VideoPlayback() }
+    val showControls = playback.started && current.isVideo && current.key == settledKey
+
+    // Sembunyikan kontrol otomatis selagi video berjalan.
+    val autoHide = chrome && playback.started && !playback.paused && !playback.scrubbing && !info && !confirmDelete
+    LaunchedEffect(autoHide, playback) {
+        if (autoHide) {
+            delay(3000)
+            chrome = false
+        }
+    }
+
     ImmersiveBars(hidden = !chrome)
+    val toggleOrientation = rememberOrientationToggle()
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(
@@ -145,7 +167,9 @@ fun ViewerScreen(state: AppState, screen: Screen.Viewer) {
         ) { page ->
             val item = items[page]
             val isCurrent = pager.settledPage == page
-            if (item.isVideo) VideoPage(state, item, isCurrent) { chrome = !chrome }
+            if (item.isVideo) {
+                VideoPage(state, item, playback.takeIf { isCurrent }, onEnded = { chrome = true }) { chrome = !chrome }
+            }
             else ZoomableImage(fullModel(item), isCurrent) { chrome = !chrome }
         }
 
@@ -155,6 +179,7 @@ fun ViewerScreen(state: AppState, screen: Screen.Viewer) {
                     .fillMaxWidth()
                     .background(Color.Black.copy(alpha = 0.45f))
                     .statusBarsPadding()
+                    .displayCutoutPadding()
                     .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -167,29 +192,37 @@ fun ViewerScreen(state: AppState, screen: Screen.Viewer) {
                         fontSize = 12.sp,
                     )
                 }
+                IconButton(toggleOrientation) { Icon(Ic.Rotate, "Putar layar", tint = Color.White) }
                 IconButton({ info = true }) { Icon(Ic.Info, "Info", tint = Color.White) }
             }
         }
 
         AnimatedVisibility(chrome, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
-            Row(
+            Column(
                 Modifier
                     .fillMaxWidth()
                     .background(Color.Black.copy(alpha = 0.45f))
                     .navigationBarsPadding()
-                    .padding(top = 8.dp, bottom = 10.dp),
-                horizontalArrangement = Arrangement.SpaceAround,
+                    .displayCutoutPadding(),
             ) {
-                if (inVault) {
-                    val e = current as VaultEntry
-                    ViewerAction(Ic.Share, "Bagikan") { state.vaultShare(ctx, listOf(e)) }
-                    ViewerAction(Ic.Unlock, "Keluarkan") { state.vaultRestore(listOf(e)) }
-                    ViewerAction(Ic.Delete, "Hapus", Color(0xFFFCA5A5)) { confirmDelete = true }
-                } else {
-                    val m = current as Media
-                    ViewerAction(Ic.Share, "Bagikan") { state.share(ctx, listOf(m)) }
-                    ViewerAction(Ic.Edit, "Edit") { state.edit(ctx, m) }
-                    ViewerAction(Ic.Delete, "Hapus", Color(0xFFFCA5A5)) { state.delete(listOf(m)) }
+                if (showControls) VideoControls(playback)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceAround,
+                ) {
+                    if (inVault) {
+                        val e = current as VaultEntry
+                        ViewerAction(Ic.Share, "Bagikan") { state.vaultShare(ctx, listOf(e)) }
+                        ViewerAction(Ic.Unlock, "Keluarkan") { state.vaultRestore(listOf(e)) }
+                        ViewerAction(Ic.Delete, "Hapus", Color(0xFFFCA5A5)) { confirmDelete = true }
+                    } else {
+                        val m = current as Media
+                        ViewerAction(Ic.Share, "Bagikan") { state.share(ctx, listOf(m)) }
+                        ViewerAction(Ic.Edit, "Edit") { state.edit(ctx, m) }
+                        ViewerAction(Ic.Delete, "Hapus", Color(0xFFFCA5A5)) { state.delete(listOf(m)) }
+                    }
                 }
             }
         }
@@ -371,15 +404,90 @@ private fun ZoomableImage(model: Any, isCurrent: Boolean, onTap: () -> Unit) {
     }
 }
 
-/** Video diputar pakai VideoView bawaan Android (tanpa library pemutar tambahan). */
-@Composable
-private fun VideoPage(state: AppState, item: Viewable, isCurrent: Boolean, onTap: () -> Unit) {
-    var playing by remember { mutableStateOf(false) }
-    LaunchedEffect(isCurrent) { if (!isCurrent) playing = false }
+private class VideoPlayback {
+    var view: VideoView? = null
+    var started by mutableStateOf(false)
+    var paused by mutableStateOf(false)
+    var scrubbing by mutableStateOf(false)
+    var position by mutableIntStateOf(0)
+    var duration by mutableIntStateOf(0)
 
-    if (!playing) {
+    fun toggle() {
+        paused = !paused
+        if (paused) view?.pause() else view?.start()
+    }
+
+    fun seekTo(ms: Int) {
+        position = ms
+        view?.seekTo(ms)
+    }
+}
+
+/** Tombol putar/jeda dan garis waktu, ditaruh di bar bawah supaya ikut tersembunyi bersamanya. */
+@Composable
+private fun VideoControls(playback: VideoPlayback) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton({ playback.toggle() }) {
+            Icon(
+                if (playback.paused) Ic.Play else Ic.Pause,
+                if (playback.paused) "Putar" else "Jeda",
+                tint = Color.White,
+            )
+        }
+        Text(formatDuration(playback.position.toLong()), color = Color.White, fontSize = 12.sp)
+        Slider(
+            value = playback.position.toFloat(),
+            onValueChange = {
+                playback.scrubbing = true
+                playback.seekTo(it.toInt())
+            },
+            onValueChangeFinished = { playback.scrubbing = false },
+            valueRange = 0f..playback.duration.coerceAtLeast(1).toFloat(),
+            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White),
+            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+        )
+        Text(
+            formatDuration(playback.duration.toLong()),
+            color = Color.White,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(end = 8.dp),
+        )
+    }
+}
+
+/** Paksa landscape/portrait walau rotasi otomatis HP mati; dikembalikan saat viewer ditutup. */
+@Composable
+private fun rememberOrientationToggle(): () -> Unit {
+    val activity = LocalActivity.current
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    DisposableEffect(activity) {
+        onDispose { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+    }
+    return {
+        activity?.requestedOrientation =
+            if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    }
+}
+
+/**
+ * Video diputar pakai VideoView bawaan Android (tanpa library pemutar tambahan).
+ * [playback] null berarti halaman ini tidak sedang tampil.
+ */
+@Composable
+private fun VideoPage(
+    state: AppState,
+    item: Viewable,
+    playback: VideoPlayback?,
+    onEnded: () -> Unit,
+    onTap: () -> Unit,
+) {
+    if (playback == null || !playback.started) {
         Box(
-            Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) },
+            Modifier.fillMaxSize().pointerInput(onTap) { detectTapGestures(onTap = { onTap() }) },
             contentAlignment = Alignment.Center,
         ) {
             AsyncImage(
@@ -393,7 +501,7 @@ private fun VideoPage(state: AppState, item: Viewable, isCurrent: Boolean, onTap
                     .size(72.dp)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.45f))
-                    .clickable { playing = true },
+                    .clickable { playback?.started = true },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Ic.Play, "Putar video", Modifier.size(30.dp), tint = Color.White)
@@ -414,31 +522,57 @@ private fun VideoPage(state: AppState, item: Viewable, isCurrent: Boolean, onTap
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White) }
         return
     }
-    AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = { c ->
-            val video = VideoView(c)
-            val controller = MediaController(c)
-            controller.setAnchorView(video)
-            video.setMediaController(controller)
-            video.setOnPreparedListener { video.start() }
-            FrameLayout(c).apply {
-                addView(video, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-                tag = video
-            }
-        },
-        update = { frame ->
-            val video = frame.tag as VideoView
-            if (video.getTag(VIDEO_SRC_TAG) != s) {
-                video.setTag(VIDEO_SRC_TAG, s)
-                when (s) {
-                    is android.net.Uri -> video.setVideoURI(s)
-                    is File -> video.setVideoPath(s.path)
+
+    LaunchedEffect(playback) {
+        while (true) {
+            val video = playback.view
+            if (video != null && video.isPlaying && !playback.scrubbing) playback.position = video.currentPosition
+            delay(250)
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { c ->
+                val video = VideoView(c)
+                playback.view = video
+                video.setOnPreparedListener {
+                    playback.duration = video.duration
+                    // Lanjut dari posisi terakhir, misalnya setelah aplikasi sempat ditinggalkan.
+                    if (playback.position > 0) video.seekTo(playback.position)
+                    if (!playback.paused) video.start()
                 }
-            }
-        },
-        onRelease = { frame -> (frame.tag as? VideoView)?.stopPlayback() },
-    )
+                video.setOnCompletionListener {
+                    playback.paused = true
+                    playback.position = playback.duration
+                    onEnded()
+                }
+                FrameLayout(c).apply {
+                    // MATCH_PARENT: video memenuhi layar dengan rasio aslinya, portrait maupun landscape.
+                    addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+                    tag = video
+                }
+            },
+            update = { frame ->
+                val video = frame.tag as VideoView
+                if (video.getTag(VIDEO_SRC_TAG) != s) {
+                    video.setTag(VIDEO_SRC_TAG, s)
+                    when (s) {
+                        is android.net.Uri -> video.setVideoURI(s)
+                        is File -> video.setVideoPath(s.path)
+                    }
+                }
+            },
+            onRelease = { frame ->
+                val video = frame.tag as VideoView
+                video.stopPlayback()
+                if (playback.view === video) playback.view = null
+            },
+        )
+        // Lapisan penangkap ketukan di atas VideoView untuk tampil/sembunyikan kontrol.
+        Box(Modifier.fillMaxSize().pointerInput(onTap) { detectTapGestures(onTap = { onTap() }) })
+    }
 }
 
 private const val VIDEO_SRC_TAG = 0x7f0a0001
