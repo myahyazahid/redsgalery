@@ -117,6 +117,14 @@ fun MainScreen(state: AppState) {
                         Box {
                             IconButton({ menu = true }) { Icon(Ic.More, "Menu lainnya") }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Beres-beres") },
+                                    onClick = { menu = false; state.push(Screen.Cleanup) },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Penyimpanan") },
+                                    onClick = { menu = false; state.push(Screen.Storage) },
+                                )
                                 if (Build.VERSION.SDK_INT >= 30) {
                                     DropdownMenuItem(
                                         text = { Text("Sampah") },

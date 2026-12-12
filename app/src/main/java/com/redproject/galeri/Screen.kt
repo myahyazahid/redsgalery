@@ -4,6 +4,8 @@ sealed interface Source {
     data object All : Source
     data class Album(val bucketId: Long) : Source
     data object Vault : Source
+    /** Satu berkas saja, dibuka dari dashboard penyimpanan. */
+    data class Single(val id: Long) : Source
 }
 
 /** Tumpukan layar sederhana, tanpa library navigasi. `secret` = bagian dari brankas. */
@@ -16,6 +18,8 @@ sealed interface Screen {
         override val secret: Boolean get() = source == Source.Vault
     }
     data object Trash : Screen
+    data object Cleanup : Screen
+    data object Storage : Screen
     data object Lock : Screen {
         override val secret: Boolean get() = true
     }

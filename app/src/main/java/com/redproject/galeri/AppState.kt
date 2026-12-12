@@ -343,12 +343,59 @@ class AppState(private val app: Application) {
     }
 
     /** Favorit disimpan di MediaStore (Android 11+), jadi ikut terbaca aplikasi galeri lain. */
-    fun setFavorite(items: List<Media>, value: Boolean) {
+    fun setFavorite(items: List<Media>, value: Boolean, done: () -> Unit = {}) {
         if (items.isEmpty() || Build.VERSION.SDK_INT < 30) return
         val ids = items.map { it.id }.toSet()
         launchSender(MediaStore.createFavoriteRequest(cr, items.map { it.uri }, value).intentSender) { ok ->
-            if (ok) media = media.map { if (it.id in ids) it.copy(favorite = value) else it }
+            if (ok) {
+                media = media.map { if (it.id in ids) it.copy(favorite = value) else it }
+                done()
+            }
         }
+    }
+
+    /**
+     * Hapus hasil Beres-beres. [permanent] = false memindahkan ke Sampah (Android 11+).
+     * [done] menerima item yang benar-benar terhapus.
+     */
+    fun cleanup(items: List<Media>, permanent: Boolean, done: (List<Media>) -> Unit) {
+        if (items.isEmpty()) return
+        fun forget(gone: List<Media>) {
+            val ids = gone.map { it.id }.toSet()
+            media = media.filter { it.id !in ids }
+            done(gone)
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            val uris = items.map { it.uri }
+            val request = if (permanent) MediaStore.createDeleteRequest(cr, uris)
+            else MediaStore.createTrashRequest(cr, uris, true)
+            launchSender(request.intentSender) { ok -> if (ok) forget(items) }
+        } else {
+            scope.launch {
+                val gone = withContext(Dispatchers.IO) {
+                    items.filter { runCatching { cr.delete(it.uri, null, null) > 0 }.getOrDefault(false) }
+                }
+                forget(gone)
+            }
+        }
+    }
+
+    // ---------------------------------------------------------- beres-beres
+
+    private val cleanupPrefs by lazy { app.getSharedPreferences("cleanup", Context.MODE_PRIVATE) }
+
+    /** Id foto yang sudah diputuskan "simpan", supaya sesi berikutnya tidak menanyakannya lagi. */
+    fun keptIds(): Set<Long> =
+        cleanupPrefs.getStringSet("kept", emptySet()).orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+
+    fun rememberKept(ids: Collection<Long>) {
+        if (ids.isEmpty()) return
+        val all = keptIds() + ids
+        cleanupPrefs.edit().putStringSet("kept", all.map { it.toString() }.toSet()).apply()
+    }
+
+    fun forgetKept() {
+        cleanupPrefs.edit().clear().apply()
     }
 
     fun restoreFromTrash(items: List<Media>, done: () -> Unit) {

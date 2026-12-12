@@ -136,6 +136,7 @@ fun ViewerScreen(state: AppState, screen: Screen.Viewer) {
             Source.All -> gallery
             is Source.Album -> gallery.inAlbum(source.bucketId)
             Source.Vault -> entries
+            is Source.Single -> gallery.filter { it.id == source.id }
         }
     }
     if (items.isEmpty()) {

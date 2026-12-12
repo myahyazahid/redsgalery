@@ -14,6 +14,9 @@ minSdk 29 (Android 10), targetSdk 36. APK release sekitar 2,5 MB.
 - **Gestur video**: ketuk dua kali kiri/kanan mundur/maju 10 detik, geser vertikal kiri untuk kecerahan dan
   kanan untuk volume. Kecepatan 0,5x-2x, mute, dan layar tetap menyala selama video berjalan.
 - **Favorit** (Android 11+): tombol hati di viewer; muncul sebagai album "Favorit".
+- **Beres-beres** (menu ⋮): foto satu per satu, geser kiri buang, kanan simpan, atas favorit; diterapkan
+  setelah ringkasan dikonfirmasi.
+- **Penyimpanan** (menu ⋮): ruang terpakai per jenis, folder, dan bulan, serta 20 file terbesar.
 - **Buka dari aplikasi lain**: bisa dipilih sebagai penampil foto/video default.
 - **Pilih banyak** (tekan lama): bagikan, pilih semua, hapus. Hapus punya **Urungkan**:
   Android 11+ memakai Sampah sistem (dipulihkan lewat menu ⋮ > Sampah, otomatis hilang setelah 30 hari);

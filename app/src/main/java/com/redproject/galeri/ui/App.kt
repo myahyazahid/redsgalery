@@ -57,6 +57,8 @@ fun App(
         is Screen.AlbumDetail -> AlbumDetailScreen(state, top)
         is Screen.Viewer -> ViewerScreen(state, top)
         Screen.Trash -> TrashScreen(state)
+        Screen.Cleanup -> CleanupScreen(state)
+        Screen.Storage -> StorageScreen(state)
         Screen.Lock -> LockScreen(state)
         is Screen.Setup -> SetupScreen(state, top.first)
         Screen.Vault -> VaultScreen(state)
