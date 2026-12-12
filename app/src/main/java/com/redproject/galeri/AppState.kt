@@ -342,6 +342,15 @@ class AppState(private val app: Application) {
         }
     }
 
+    /** Favorit disimpan di MediaStore (Android 11+), jadi ikut terbaca aplikasi galeri lain. */
+    fun setFavorite(items: List<Media>, value: Boolean) {
+        if (items.isEmpty() || Build.VERSION.SDK_INT < 30) return
+        val ids = items.map { it.id }.toSet()
+        launchSender(MediaStore.createFavoriteRequest(cr, items.map { it.uri }, value).intentSender) { ok ->
+            if (ok) media = media.map { if (it.id in ids) it.copy(favorite = value) else it }
+        }
+    }
+
     fun restoreFromTrash(items: List<Media>, done: () -> Unit) {
         if (items.isEmpty() || Build.VERSION.SDK_INT < 30) return
         launchSender(MediaStore.createTrashRequest(cr, items.map { it.uri }, false).intentSender) { ok ->

@@ -2,6 +2,12 @@ package com.redproject.galeri.ui
 
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.view.WindowManager
 import android.text.format.Formatter
 import android.view.Gravity
 import android.widget.FrameLayout
@@ -20,6 +26,7 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +66,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -95,6 +103,7 @@ import com.redproject.galeri.data.formatDay
 import com.redproject.galeri.data.formatDuration
 import com.redproject.galeri.data.formatFull
 import com.redproject.galeri.data.formatTime
+import com.redproject.galeri.data.inAlbum
 import com.redproject.galeri.vault.VaultEntry
 import com.redproject.galeri.vault.VaultImage
 import kotlinx.coroutines.delay
@@ -125,7 +134,7 @@ fun ViewerScreen(state: AppState, screen: Screen.Viewer) {
     val items: List<Viewable> = remember(source, gallery, entries) {
         when (source) {
             Source.All -> gallery
-            is Source.Album -> gallery.filter { it.bucketId == source.bucketId }
+            is Source.Album -> gallery.inAlbum(source.bucketId)
             Source.Vault -> entries
         }
     }
@@ -146,14 +155,8 @@ fun ViewerScreen(state: AppState, screen: Screen.Viewer) {
     val playback = remember(settledKey) { VideoPlayback() }
     val showControls = playback.started && current.isVideo && current.key == settledKey
 
-    // Sembunyikan kontrol otomatis selagi video berjalan.
-    val autoHide = chrome && playback.started && !playback.paused && !playback.scrubbing && !info && !confirmDelete
-    LaunchedEffect(autoHide, playback) {
-        if (autoHide) {
-            delay(3000)
-            chrome = false
-        }
-    }
+    AutoHideControls(chrome && !info && !confirmDelete, playback) { chrome = false }
+    ResetBrightnessOnExit()
 
     ImmersiveBars(hidden = !chrome)
     val toggleOrientation = rememberOrientationToggle()
@@ -168,7 +171,19 @@ fun ViewerScreen(state: AppState, screen: Screen.Viewer) {
             val item = items[page]
             val isCurrent = pager.settledPage == page
             if (item.isVideo) {
-                VideoPage(state, item, playback.takeIf { isCurrent }, onEnded = { chrome = true }) { chrome = !chrome }
+                VideoPage(
+                    item = item,
+                    loadSource = {
+                        when (item) {
+                            is Media -> item.uri
+                            is VaultEntry -> runCatching { state.decryptForPlayback(item) }.getOrNull()
+                            else -> null
+                        }
+                    },
+                    thumb = thumbModel(item, 720),
+                    playback = playback.takeIf { isCurrent },
+                    onEnded = { chrome = true },
+                ) { chrome = !chrome }
             }
             else ZoomableImage(fullModel(item), isCurrent) { chrome = !chrome }
         }
@@ -220,6 +235,13 @@ fun ViewerScreen(state: AppState, screen: Screen.Viewer) {
                     } else {
                         val m = current as Media
                         ViewerAction(Ic.Share, "Bagikan") { state.share(ctx, listOf(m)) }
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        ViewerAction(
+                            if (m.favorite) Ic.HeartFilled else Ic.Heart,
+                            "Favorit",
+                            if (m.favorite) Color(0xFFF87171) else Color.White,
+                        ) { state.setFavorite(listOf(m), !m.favorite) }
+                    }
                         ViewerAction(Ic.Edit, "Edit") { state.edit(ctx, m) }
                         ViewerAction(Ic.Delete, "Hapus", Color(0xFFFCA5A5)) { state.delete(listOf(m)) }
                     }
@@ -229,7 +251,7 @@ fun ViewerScreen(state: AppState, screen: Screen.Viewer) {
 
         SnackbarHost(
             state.snackbar,
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 76.dp),
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (showControls) 180.dp else 76.dp),
         )
     }
 
@@ -404,57 +426,226 @@ private fun ZoomableImage(model: Any, isCurrent: Boolean, onTap: () -> Unit) {
     }
 }
 
-private class VideoPlayback {
+private val SPEEDS = listOf(0.5f, 1f, 1.25f, 1.5f, 2f)
+private const val SEEK_STEP = 10_000
+
+private class VideoPlayback(autoStart: Boolean = false) {
     var view: VideoView? = null
-    var started by mutableStateOf(false)
+    var player: MediaPlayer? = null
+    var started by mutableStateOf(autoStart)
     var paused by mutableStateOf(false)
     var scrubbing by mutableStateOf(false)
     var position by mutableIntStateOf(0)
     var duration by mutableIntStateOf(0)
+    var speed by mutableFloatStateOf(1f)
+    var muted by mutableStateOf(false)
 
     fun toggle() {
         paused = !paused
-        if (paused) view?.pause() else view?.start()
+        if (paused) view?.pause() else play()
+    }
+
+    fun play() {
+        view?.start()
+        applySpeed()
     }
 
     fun seekTo(ms: Int) {
         position = ms
-        view?.seekTo(ms)
+        val p = player
+        // SEEK_CLOSEST: lompat ke detik yang tepat, bukan ke keyframe terdekat.
+        if (p == null || runCatching { p.seekTo(ms.toLong(), MediaPlayer.SEEK_CLOSEST) }.isFailure) view?.seekTo(ms)
+    }
+
+    fun skip(deltaMs: Int) {
+        if (duration > 0) seekTo((position + deltaMs).coerceIn(0, duration))
+    }
+
+    fun nextSpeed() {
+        speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.size]
+        applySpeed()
+    }
+
+    fun toggleMute() {
+        muted = !muted
+        applyVolume()
+    }
+
+    fun applyVolume() {
+        val v = if (muted) 0f else 1f
+        player?.let { runCatching { it.setVolume(v, v) } }
+    }
+
+    /** Hanya saat berjalan: mengubah playbackParams pada player yang dijeda akan memutarnya lagi. */
+    private fun applySpeed() {
+        if (paused) return
+        player?.let { runCatching { it.playbackParams = it.playbackParams.setSpeed(speed) } }
     }
 }
 
-/** Tombol putar/jeda dan garis waktu, ditaruh di bar bawah supaya ikut tersembunyi bersamanya. */
+/** Sembunyikan kontrol otomatis selagi video berjalan. */
+@Composable
+private fun AutoHideControls(visible: Boolean, playback: VideoPlayback, onHide: () -> Unit) {
+    val active = visible && playback.started && !playback.paused && !playback.scrubbing
+    // Kunci ikut kecepatan dan mute supaya hitungan 3 detik diulang setelah tombol ditekan.
+    LaunchedEffect(active, playback, playback.speed, playback.muted) {
+        if (active) {
+            delay(3000)
+            onHide()
+        }
+    }
+}
+
+/** Garis waktu, putar/jeda, kecepatan, dan mute di bar bawah supaya ikut tersembunyi bersamanya. */
 @Composable
 private fun VideoControls(playback: VideoPlayback) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton({ playback.toggle() }) {
-            Icon(
-                if (playback.paused) Ic.Play else Ic.Pause,
-                if (playback.paused) "Putar" else "Jeda",
-                tint = Color.White,
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                formatDuration(playback.position.toLong()),
+                color = Color.White,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(start = 8.dp),
+            )
+            Slider(
+                value = playback.position.toFloat(),
+                onValueChange = {
+                    playback.scrubbing = true
+                    playback.seekTo(it.toInt())
+                },
+                onValueChangeFinished = { playback.scrubbing = false },
+                valueRange = 0f..playback.duration.coerceAtLeast(1).toFloat(),
+                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White),
+                modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+            )
+            Text(
+                formatDuration(playback.duration.toLong()),
+                color = Color.White,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(end = 8.dp),
             )
         }
-        Text(formatDuration(playback.position.toLong()), color = Color.White, fontSize = 12.sp)
-        Slider(
-            value = playback.position.toFloat(),
-            onValueChange = {
-                playback.scrubbing = true
-                playback.seekTo(it.toInt())
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ playback.toggle() }) {
+                Icon(
+                    if (playback.paused) Ic.Play else Ic.Pause,
+                    if (playback.paused) "Putar" else "Jeda",
+                    tint = Color.White,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton({ playback.nextSpeed() }) {
+                Text("${playback.speed.toString().removeSuffix(".0")}x", color = Color.White)
+            }
+            IconButton({ playback.toggleMute() }) {
+                Icon(
+                    if (playback.muted) Ic.Muted else Ic.Volume,
+                    if (playback.muted) "Nyalakan suara" else "Matikan suara",
+                    tint = Color.White,
+                )
+            }
+        }
+    }
+}
+
+/** Kecerahan hasil geser hanya berlaku di viewer; keluar dari viewer kembali ke pengaturan sistem. */
+@Composable
+private fun ResetBrightnessOnExit() {
+    val window = LocalActivity.current?.window ?: return
+    DisposableEffect(window) {
+        onDispose {
+            window.attributes = window.attributes.apply {
+                screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            }
+        }
+    }
+}
+
+/**
+ * Ketuk: tampil/sembunyikan kontrol. Ketuk dua kali kiri/kanan: mundur/maju 10 detik.
+ * Geser vertikal kiri: kecerahan, kanan: volume. Geser horizontal tetap diteruskan ke pager.
+ */
+@Composable
+private fun VideoGestures(playback: VideoPlayback, onTap: () -> Unit) {
+    val ctx = LocalContext.current
+    val activity = LocalActivity.current
+    val tap by rememberUpdatedState(onTap)
+    var hint by remember { mutableStateOf<String?>(null) }
+    var hintId by remember { mutableIntStateOf(0) }
+
+    fun show(text: String) {
+        hint = text
+        hintId++
+    }
+    LaunchedEffect(hintId) {
+        delay(700)
+        hint = null
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(playback) {
+                detectTapGestures(
+                    onTap = { tap() },
+                    onDoubleTap = { p ->
+                        if (p.x < size.width / 2f) {
+                            playback.skip(-SEEK_STEP)
+                            show("- 10 detik")
+                        } else {
+                            playback.skip(SEEK_STEP)
+                            show("+ 10 detik")
+                        }
+                    },
+                )
+            }
+            .pointerInput(playback) {
+                val audio = ctx.getSystemService(AudioManager::class.java)
+                val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                var brightnessSide = false
+                var level = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { p ->
+                        brightnessSide = p.x < size.width / 2f
+                        level = if (brightnessSide) {
+                            val current = activity?.window?.attributes?.screenBrightness ?: -1f
+                            if (current >= 0f) current
+                            else Settings.System.getInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
+                        } else {
+                            audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume
+                        }
+                    },
+                ) { change, dy ->
+                    change.consume()
+                    level = (level - dy / (size.height * 0.7f)).coerceIn(0f, 1f)
+                    val percent = (level * 100).toInt()
+                    if (brightnessSide) {
+                        activity?.window?.let { w ->
+                            w.attributes = w.attributes.apply { screenBrightness = level.coerceAtLeast(0.01f) }
+                        }
+                        show("Kecerahan $percent%")
+                    } else {
+                        runCatching {
+                            audio.setStreamVolume(AudioManager.STREAM_MUSIC, (level * maxVolume + 0.5f).toInt(), 0)
+                        }
+                        show("Volume $percent%")
+                    }
+                }
             },
-            onValueChangeFinished = { playback.scrubbing = false },
-            valueRange = 0f..playback.duration.coerceAtLeast(1).toFloat(),
-            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White),
-            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-        )
-        Text(
-            formatDuration(playback.duration.toLong()),
-            color = Color.White,
-            fontSize = 12.sp,
-            modifier = Modifier.padding(end = 8.dp),
-        )
+        contentAlignment = Alignment.Center,
+    ) {
+        hint?.let {
+            Text(
+                it,
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.6f))
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+            )
+        }
     }
 }
 
@@ -479,8 +670,9 @@ private fun rememberOrientationToggle(): () -> Unit {
  */
 @Composable
 private fun VideoPage(
-    state: AppState,
-    item: Viewable,
+    item: Any,
+    loadSource: suspend () -> Any?,
+    thumb: Any,
     playback: VideoPlayback?,
     onEnded: () -> Unit,
     onTap: () -> Unit,
@@ -491,7 +683,7 @@ private fun VideoPage(
             contentAlignment = Alignment.Center,
         ) {
             AsyncImage(
-                model = thumbModel(item, 720),
+                model = thumb,
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
@@ -510,13 +702,7 @@ private fun VideoPage(
         return
     }
 
-    val src by produceState<Any?>(null, item) {
-        value = when (item) {
-            is Media -> item.uri
-            is VaultEntry -> runCatching { state.decryptForPlayback(item) }.getOrNull()
-            else -> null
-        }
-    }
+    val src by produceState<Any?>(null, item) { value = loadSource() }
     val s = src
     if (s == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White) }
@@ -537,11 +723,13 @@ private fun VideoPage(
             factory = { c ->
                 val video = VideoView(c)
                 playback.view = video
-                video.setOnPreparedListener {
+                video.setOnPreparedListener { mp ->
+                    playback.player = mp
+                    playback.applyVolume()
                     playback.duration = video.duration
                     // Lanjut dari posisi terakhir, misalnya setelah aplikasi sempat ditinggalkan.
                     if (playback.position > 0) video.seekTo(playback.position)
-                    if (!playback.paused) video.start()
+                    if (!playback.paused) playback.play()
                 }
                 video.setOnCompletionListener {
                     playback.paused = true
@@ -555,11 +743,13 @@ private fun VideoPage(
                 }
             },
             update = { frame ->
+                // Layar tetap menyala selama video berjalan.
+                frame.keepScreenOn = !playback.paused
                 val video = frame.tag as VideoView
                 if (video.getTag(VIDEO_SRC_TAG) != s) {
                     video.setTag(VIDEO_SRC_TAG, s)
                     when (s) {
-                        is android.net.Uri -> video.setVideoURI(s)
+                        is Uri -> video.setVideoURI(s)
                         is File -> video.setVideoPath(s.path)
                     }
                 }
@@ -567,12 +757,68 @@ private fun VideoPage(
             onRelease = { frame ->
                 val video = frame.tag as VideoView
                 video.stopPlayback()
-                if (playback.view === video) playback.view = null
+                if (playback.view === video) {
+                    playback.view = null
+                    playback.player = null
+                }
             },
         )
-        // Lapisan penangkap ketukan di atas VideoView untuk tampil/sembunyikan kontrol.
-        Box(Modifier.fillMaxSize().pointerInput(onTap) { detectTapGestures(onTap = { onTap() }) })
+        // Lapisan gestur di atas VideoView.
+        VideoGestures(playback, onTap)
     }
 }
 
 private const val VIDEO_SRC_TAG = 0x7f0a0001
+
+/** Viewer untuk satu berkas yang dibuka dari aplikasi lain (WhatsApp, file manager, kamera). */
+@Composable
+fun ExternalViewer(uri: Uri, isVideo: Boolean, name: String, onClose: () -> Unit, onShare: () -> Unit) {
+    var chrome by remember { mutableStateOf(true) }
+    val playback = remember(uri) { VideoPlayback(autoStart = true) }
+    if (isVideo) AutoHideControls(chrome, playback) { chrome = false }
+    ImmersiveBars(hidden = !chrome)
+    ResetBrightnessOnExit()
+    val toggleOrientation = rememberOrientationToggle()
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        if (isVideo) {
+            VideoPage(
+                item = uri,
+                loadSource = { uri },
+                thumb = uri,
+                playback = playback,
+                onEnded = { chrome = true },
+            ) { chrome = !chrome }
+        } else {
+            ZoomableImage(uri, isCurrent = true) { chrome = !chrome }
+        }
+
+        AnimatedVisibility(chrome, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .statusBarsPadding()
+                    .displayCutoutPadding()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClose) { Icon(Ic.Back, "Kembali", tint = Color.White) }
+                Text(name, color = Color.White, fontSize = 15.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                IconButton(toggleOrientation) { Icon(Ic.Rotate, "Putar layar", tint = Color.White) }
+                IconButton(onShare) { Icon(Ic.Share, "Bagikan", tint = Color.White) }
+            }
+        }
+
+        if (isVideo) {
+            AnimatedVisibility(chrome, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
+                Box(
+                    Modifier
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .navigationBarsPadding()
+                        .displayCutoutPadding(),
+                ) { VideoControls(playback) }
+            }
+        }
+    }
+}

@@ -82,6 +82,13 @@ object Ic {
             "M7 5.5C10 2.5 14.5 2.5 17 5M17 2v3h-3",
         )
     }
+    private const val HEART = "M12 20s-8-4.7-8-10.5A4.5 4.5 0 0 1 12 6.6a4.5 4.5 0 0 1 8 2.9C20 15.3 12 20 12 20z"
+    private const val SPEAKER = "M4 9h4l5-4v14l-5-4H4z"
+
+    val Heart by lazy { stroke("heart", HEART) }
+    val HeartFilled by lazy { fill("heartfilled", HEART) }
+    val Volume by lazy { stroke("volume", SPEAKER, "M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12") }
+    val Muted by lazy { stroke("muted", SPEAKER, "M17 9l5 6M22 9l-5 6") }
     val Check by lazy { stroke("check", "M5 12l5 5 9-10") }
     val Plus by lazy { stroke("plus", "M12 5v14M5 12h14") }
     val Restore by lazy { stroke("restore", "M3 12a9 9 0 1 0 2.6-6.4L3 8", "M3 3v5h5") }

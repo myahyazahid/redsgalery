@@ -11,6 +11,10 @@ minSdk 29 (Android 10), targetSdk 36. APK release sekitar 2,5 MB.
 - **Viewer layar penuh**: swipe kiri-kanan, pinch zoom, ketuk dua kali untuk zoom, ketuk sekali untuk
   menyembunyikan kontrol. Video diputar dengan `VideoView` bawaan; kontrol tersembunyi otomatis setelah
   3 detik, dan tombol putar layar di bar atas memindahkan ke landscape.
+- **Gestur video**: ketuk dua kali kiri/kanan mundur/maju 10 detik, geser vertikal kiri untuk kecerahan dan
+  kanan untuk volume. Kecepatan 0,5x-2x, mute, dan layar tetap menyala selama video berjalan.
+- **Favorit** (Android 11+): tombol hati di viewer; muncul sebagai album "Favorit".
+- **Buka dari aplikasi lain**: bisa dipilih sebagai penampil foto/video default.
 - **Pilih banyak** (tekan lama): bagikan, pilih semua, hapus. Hapus punya **Urungkan**:
   Android 11+ memakai Sampah sistem (dipulihkan lewat menu ⋮ > Sampah, otomatis hilang setelah 30 hari);
   Android 10 menunda penghapusan sampai snackbar lewat.

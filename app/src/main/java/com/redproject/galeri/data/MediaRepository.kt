@@ -36,7 +36,7 @@ object MediaRepository {
         MediaColumns.BUCKET_DISPLAY_NAME,
         MediaColumns.RELATIVE_PATH,
         MediaColumns.ORIENTATION,
-    )
+    ) + if (Build.VERSION.SDK_INT >= 30) arrayOf(MediaColumns.IS_FAVORITE) else emptyArray()
 
     /**
      * Membaca foto + video dalam satu query. Hasil dikirim bertahap (120, 480, 1920, ... item)
@@ -77,6 +77,7 @@ object MediaRepository {
             val iBucketName = c.getColumnIndexOrThrow(MediaColumns.BUCKET_DISPLAY_NAME)
             val iRel = c.getColumnIndexOrThrow(MediaColumns.RELATIVE_PATH)
             val iOri = c.getColumnIndexOrThrow(MediaColumns.ORIENTATION)
+            val iFav = if (Build.VERSION.SDK_INT >= 30) c.getColumnIndex(MediaColumns.IS_FAVORITE) else -1
             var next = 120
             while (c.moveToNext()) {
                 val id = c.getLong(iId)
@@ -103,6 +104,7 @@ object MediaRepository {
                     bucketId = c.getLong(iBucket),
                     bucket = c.getString(iBucketName) ?: "",
                     relPath = c.getString(iRel) ?: "",
+                    favorite = iFav >= 0 && c.getInt(iFav) == 1,
                 )
                 if (acc.size == next) {
                     emit(ArrayList(acc) to false)

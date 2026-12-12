@@ -56,6 +56,9 @@ import coil3.compose.AsyncImage
 import com.redproject.galeri.AppState
 import com.redproject.galeri.Screen
 import com.redproject.galeri.Source
+import com.redproject.galeri.data.Album
+import com.redproject.galeri.data.FAVORITES_ID
+import com.redproject.galeri.data.inAlbum
 import com.redproject.galeri.data.Thumb
 import kotlinx.coroutines.launch
 
@@ -180,7 +183,12 @@ fun MainScreen(state: AppState) {
 
 @Composable
 private fun AlbumsGrid(state: AppState, pad: PaddingValues) {
-    val albums = state.albums
+    val folders = state.albums
+    val media = state.visibleMedia
+    val albums = remember(folders, media) {
+        val favs = media.inAlbum(FAVORITES_ID)
+        if (favs.isEmpty()) folders else listOf(Album(FAVORITES_ID, "Favorit", favs[0], favs.size)) + folders
+    }
     val px = thumbPx(2)
     val dir = LocalLayoutDirection.current
     if (albums.isEmpty()) {
@@ -235,7 +243,7 @@ private fun AlbumsGrid(state: AppState, pad: PaddingValues) {
 fun AlbumDetailScreen(state: AppState, screen: Screen.AlbumDetail) {
     val ctx = LocalContext.current
     val all = state.visibleMedia
-    val items = remember(all, screen.bucketId) { all.filter { it.bucketId == screen.bucketId } }
+    val items = remember(all, screen.bucketId) { all.inAlbum(screen.bucketId) }
     val selection = state.selection
 
     BackHandler(enabled = selection.isNotEmpty()) { state.selection = emptySet() }

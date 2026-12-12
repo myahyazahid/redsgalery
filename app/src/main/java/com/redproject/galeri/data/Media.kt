@@ -29,9 +29,16 @@ data class Media(
     val bucketId: Long,
     val bucket: String,
     val relPath: String,
+    val favorite: Boolean = false,
 ) : Viewable {
     override val key: String get() = "m$id"
 }
+
+/** Id album semu untuk "Favorit" (bukan folder asli). */
+const val FAVORITES_ID = Long.MIN_VALUE
+
+fun List<Media>.inAlbum(bucketId: Long): List<Media> =
+    filter { if (bucketId == FAVORITES_ID) it.favorite else it.bucketId == bucketId }
 
 data class Album(val id: Long, val name: String, val cover: Media, val count: Int)
 
