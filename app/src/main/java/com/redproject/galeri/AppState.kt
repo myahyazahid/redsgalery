@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.Settings
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -158,16 +159,20 @@ class AppState(private val app: Application) {
 
     // ------------------------------------------------------ hidden vault
 
-    /** Ketuk judul 5x dalam 2 detik. */
+    /** Ketuk judul 5x dalam 3 detik. */
     fun titleTap() {
         val now = SystemClock.uptimeMillis()
-        while (taps.isNotEmpty() && now - taps.first() > 2000) taps.removeFirst()
+        while (taps.isNotEmpty() && now - taps.first() > 3000) taps.removeFirst()
         taps.addLast(now)
-        if (taps.size >= 5) {
-            taps.clear()
-            selection = emptySet()
-            push(if (lock.hasCode) Screen.Lock else Screen.Setup(first = true))
-        }
+        if (taps.size >= 5) openVaultGate()
+    }
+
+    /** Pintu brankas: layar kode (atau buat kode kalau belum ada). Dari 5x ketuk atau tekan lama judul. */
+    fun openVaultGate() {
+        taps.clear()
+        if (stack.any { it.secret }) return
+        selection = emptySet()
+        push(if (lock.hasCode) Screen.Lock else Screen.Setup(first = true))
     }
 
     fun unlockVault() {
@@ -273,6 +278,46 @@ class AppState(private val app: Application) {
             }
             busy = null
             startShare(ctx, uris, list.map { it.mime })
+        }
+    }
+
+    /** Ekspor seluruh brankas ke berkas yang dipilih lewat pemilih berkas sistem (Drive, Download, dll). */
+    fun exportVault(uri: Uri) {
+        scope.launch {
+            busy = "Menyiapkan backup…"
+            try {
+                val n = withContext(Dispatchers.IO) { cr.openOutputStream(uri, "wt") }?.buffered()?.use { out ->
+                    vault.exportBackup(out) { i, total -> busy = "Backup $i dari $total" }
+                } ?: error("Tidak bisa menulis berkas")
+                message("Backup selesai: $n item")
+            } catch (e: Exception) {
+                withContext(Dispatchers.IO) { runCatching { DocumentsContract.deleteDocument(cr, uri) } }
+                message("Backup gagal")
+            } finally {
+                busy = null
+            }
+        }
+    }
+
+    fun importVault(uri: Uri) {
+        scope.launch {
+            busy = "Membuka backup…"
+            try {
+                val (added, skipped) = withContext(Dispatchers.IO) { cr.openInputStream(uri) }?.buffered()?.use { inp ->
+                    vault.importBackup(inp) { i, total -> busy = "Memulihkan $i dari $total" }
+                } ?: error("Tidak bisa membaca berkas")
+                message(
+                    when {
+                        added == 0 && skipped > 0 -> "Semua item ($skipped) sudah ada di brankas"
+                        skipped > 0 -> "$added item dipulihkan, $skipped sudah ada"
+                        else -> "$added item dipulihkan"
+                    },
+                )
+            } catch (e: Exception) {
+                message("Berkas bukan backup brankas atau rusak")
+            } finally {
+                busy = null
+            }
         }
     }
 

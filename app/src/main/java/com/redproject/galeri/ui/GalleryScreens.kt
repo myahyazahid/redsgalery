@@ -4,7 +4,9 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,6 +47,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -56,6 +60,7 @@ import coil3.compose.AsyncImage
 import com.redproject.galeri.AppState
 import com.redproject.galeri.Screen
 import com.redproject.galeri.Source
+import com.redproject.galeri.data.ALL_ID
 import com.redproject.galeri.data.Album
 import com.redproject.galeri.data.FAVORITES_ID
 import com.redproject.galeri.data.inAlbum
@@ -104,13 +109,14 @@ fun MainScreen(state: AppState) {
             } else {
                 TopAppBar(
                     title = {
-                        // Judul ini juga pintu rahasia: ketuk 5x cepat.
+                        // Judul ini juga pintu rahasia (lihat vaultGate).
                         Text(
                             if (state.tab == 0) "Galeri" else "Album",
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
-                                .clickable(remember { MutableInteractionSource() }, indication = null) { state.titleTap() }
-                                .padding(vertical = 6.dp),
+                                .fillMaxWidth()
+                                .vaultGate(state)
+                                .padding(vertical = 12.dp),
                         )
                     },
                     actions = {
@@ -189,23 +195,64 @@ fun MainScreen(state: AppState) {
     }
 }
 
+/**
+ * Pintu rahasia brankas: ketuk 5x dalam 3 detik, atau tekan lama 1,5 detik.
+ * Ketukan dihitung saat jari menyentuh (bukan saat diangkat), jadi ketukan cepat atau yang sedikit
+ * bergeser tetap terhitung. Event tidak di-consume, jadi tidak mengganggu gestur lain.
+ */
+private fun Modifier.vaultGate(state: AppState): Modifier = pointerInput(state) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false)
+        state.titleTap()
+        // null hanya kalau waktu habis = jari masih menempel 1,5 detik.
+        val ended = withTimeoutOrNull(1500) { waitForUpOrCancellation(); true }
+        if (ended == null) state.openVaultGate()
+    }
+}
+
+/** Album untuk ditampilkan: "Semua" (tanpa filter), "Favorit" (kalau ada), lalu folder. */
 @Composable
-private fun AlbumsGrid(state: AppState, pad: PaddingValues) {
+fun rememberAlbumList(state: AppState): List<Album> {
     val folders = state.albums
     val media = state.visibleMedia
-    val albums = remember(folders, media) {
+    return remember(folders, media) {
+        if (media.isEmpty()) return@remember emptyList()
         val favs = media.inAlbum(FAVORITES_ID)
-        if (favs.isEmpty()) folders else listOf(Album(FAVORITES_ID, "Favorit", favs[0], favs.size)) + folders
+        buildList {
+            add(Album(ALL_ID, "Semua", media[0], media.size))
+            if (favs.isNotEmpty()) add(Album(FAVORITES_ID, "Favorit", favs[0], favs.size))
+            addAll(folders)
+        }
     }
-    val px = thumbPx(2)
-    val dir = LocalLayoutDirection.current
+}
+
+@Composable
+private fun AlbumsGrid(state: AppState, pad: PaddingValues) {
+    val albums = rememberAlbumList(state)
     if (albums.isEmpty()) {
         EmptyText("Belum ada album", pad)
         return
     }
+    AlbumGrid(albums, state.albumsGrid, pad, onOpen = { state.openAlbum(it) })
+}
+
+/**
+ * Grid album 2 kolom. [note] mengganti keterangan di bawah nama (misalnya jumlah yang dipilih);
+ * kembalikan null untuk keterangan biasa "N item".
+ */
+@Composable
+fun AlbumGrid(
+    albums: List<Album>,
+    gridState: LazyGridState,
+    pad: PaddingValues,
+    note: (Album) -> String? = { null },
+    onOpen: (Album) -> Unit,
+) {
+    val px = thumbPx(2)
+    val dir = LocalLayoutDirection.current
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
-        state = state.albumsGrid,
+        state = gridState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = pad.calculateStartPadding(dir) + 16.dp,
@@ -217,7 +264,7 @@ private fun AlbumsGrid(state: AppState, pad: PaddingValues) {
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         items(albums, key = { it.id }) { a ->
-            Column(Modifier.clip(RoundedCornerShape(18.dp)).clickable { state.openAlbum(a) }) {
+            Column(Modifier.clip(RoundedCornerShape(18.dp)).clickable { onOpen(a) }) {
                 AsyncImage(
                     model = Thumb(a.cover.uri, px),
                     contentDescription = null,
@@ -235,10 +282,12 @@ private fun AlbumsGrid(state: AppState, pad: PaddingValues) {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 2.dp, top = 8.dp),
                 )
+                val extra = note(a)
                 Text(
-                    "${a.count} item",
+                    extra ?: "${a.count} item",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (extra != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (extra != null) FontWeight.SemiBold else null,
                     modifier = Modifier.padding(start = 2.dp, bottom = 4.dp),
                 )
             }
@@ -269,7 +318,8 @@ fun AlbumDetailScreen(state: AppState, screen: Screen.AlbumDetail) {
             } else {
                 TopAppBar(
                     title = {
-                        Column {
+                        // Judul album juga pintu rahasia: ketuk nama album 5x, atau tekan lama.
+                        Column(Modifier.fillMaxWidth().vaultGate(state).padding(vertical = 4.dp)) {
                             Text(screen.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 "${items.size} item",

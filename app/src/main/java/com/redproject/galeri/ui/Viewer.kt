@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -74,6 +75,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -161,6 +163,7 @@ fun ViewerScreen(state: AppState, screen: Screen.Viewer) {
 
     ImmersiveBars(hidden = !chrome)
     val toggleOrientation = rememberOrientationToggle()
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(
@@ -193,20 +196,25 @@ fun ViewerScreen(state: AppState, screen: Screen.Viewer) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.45f))
+                    .background(TopScrim)
                     .statusBarsPadding()
                     .displayCutoutPadding()
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                    .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton({ state.pop() }) { Icon(Ic.Back, "Kembali", tint = Color.White) }
-                Column(Modifier.weight(1f)) {
-                    Text(formatDay(current.date), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "${formatTime(current.date)} · ${pager.currentPage + 1} dari ${items.size}",
-                        color = Color(0xFFC7C7CC),
-                        fontSize = 12.sp,
-                    )
+                val sub = "${formatTime(current.date)} · ${pager.currentPage + 1} dari ${items.size}"
+                if (landscape) {
+                    // Landscape: satu baris saja supaya header tidak memakan tinggi layar.
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Text(formatDay(current.date), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("  ·  $sub", color = Color(0xFFC7C7CC), fontSize = 12.sp, maxLines = 1)
+                    }
+                } else {
+                    Column(Modifier.weight(1f)) {
+                        Text(formatDay(current.date), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(sub, color = Color(0xFFC7C7CC), fontSize = 11.sp)
+                    }
                 }
                 IconButton(toggleOrientation) { Icon(Ic.Rotate, "Putar layar", tint = Color.White) }
                 IconButton({ info = true }) { Icon(Ic.Info, "Info", tint = Color.White) }
@@ -217,34 +225,36 @@ fun ViewerScreen(state: AppState, screen: Screen.Viewer) {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.45f))
+                    .background(BottomScrim)
                     .navigationBarsPadding()
-                    .displayCutoutPadding(),
+                    .displayCutoutPadding()
+                    .padding(top = 12.dp),
             ) {
                 if (showControls) VideoControls(playback)
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp, bottom = 10.dp),
+                        .padding(bottom = 4.dp),
                     horizontalArrangement = Arrangement.SpaceAround,
                 ) {
                     if (inVault) {
                         val e = current as VaultEntry
-                        ViewerAction(Ic.Share, "Bagikan") { state.vaultShare(ctx, listOf(e)) }
-                        ViewerAction(Ic.Unlock, "Keluarkan") { state.vaultRestore(listOf(e)) }
-                        ViewerAction(Ic.Delete, "Hapus", Color(0xFFFCA5A5)) { confirmDelete = true }
+                        ViewerAction(Ic.Share, "Bagikan", compact = landscape) { state.vaultShare(ctx, listOf(e)) }
+                        ViewerAction(Ic.Unlock, "Keluarkan", compact = landscape) { state.vaultRestore(listOf(e)) }
+                        ViewerAction(Ic.Delete, "Hapus", Color(0xFFFCA5A5), compact = landscape) { confirmDelete = true }
                     } else {
                         val m = current as Media
-                        ViewerAction(Ic.Share, "Bagikan") { state.share(ctx, listOf(m)) }
+                        ViewerAction(Ic.Share, "Bagikan", compact = landscape) { state.share(ctx, listOf(m)) }
                     if (Build.VERSION.SDK_INT >= 30) {
                         ViewerAction(
                             if (m.favorite) Ic.HeartFilled else Ic.Heart,
                             "Favorit",
                             if (m.favorite) Color(0xFFF87171) else Color.White,
+                            compact = landscape,
                         ) { state.setFavorite(listOf(m), !m.favorite) }
                     }
-                        ViewerAction(Ic.Edit, "Edit") { state.edit(ctx, m) }
-                        ViewerAction(Ic.Delete, "Hapus", Color(0xFFFCA5A5)) { state.delete(listOf(m)) }
+                        ViewerAction(Ic.Edit, "Edit", compact = landscape) { state.edit(ctx, m) }
+                        ViewerAction(Ic.Delete, "Hapus", Color(0xFFFCA5A5), compact = landscape) { state.delete(listOf(m)) }
                     }
                 }
             }
@@ -252,7 +262,7 @@ fun ViewerScreen(state: AppState, screen: Screen.Viewer) {
 
         SnackbarHost(
             state.snackbar,
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (showControls) 180.dp else 76.dp),
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (showControls) 116.dp else 64.dp),
         )
     }
 
@@ -278,20 +288,33 @@ fun ViewerScreen(state: AppState, screen: Screen.Viewer) {
 }
 
 @Composable
-private fun ViewerAction(icon: ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
+private fun ViewerAction(
+    icon: ImageVector,
+    label: String,
+    tint: Color = Color.White,
+    compact: Boolean = false,
+    onClick: () -> Unit,
+) {
     Column(
         Modifier
-            .widthIn(min = 72.dp)
+            .widthIn(min = 56.dp)
             .clip(MaterialTheme.shapes.medium)
             .clickable(onClick = onClick)
-            .padding(vertical = 6.dp, horizontal = 8.dp),
+            .padding(vertical = if (compact) 8.dp else 4.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(icon, null, tint = tint)
-        Spacer(Modifier.height(4.dp))
-        Text(label, color = tint, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        // Landscape: ikon saja, label jadi contentDescription, supaya bar bawah setipis mungkin.
+        Icon(icon, if (compact) label else null, Modifier.size(20.dp), tint = tint)
+        if (!compact) {
+            Spacer(Modifier.height(2.dp))
+            Text(label, color = tint, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+        }
     }
 }
+
+/** Gradasi gelap ke transparan: teks tetap terbaca tanpa pita hitam yang menutupi gambar. */
+private val TopScrim = Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent))
+private val BottomScrim = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f)))
 
 @Composable
 private fun DetailsContent(item: Viewable, inVault: Boolean) {
@@ -349,6 +372,15 @@ private fun ImmersiveBars(hidden: Boolean) {
 private fun clampOffset(o: Offset, scale: Float, size: IntSize): Offset {
     val mx = size.width * (scale - 1f) / 2f
     val my = size.height * (scale - 1f) / 2f
+    return Offset(o.x.coerceIn(-mx, mx), o.y.coerceIn(-my, my))
+}
+
+/** Batas geser video yang di-zoom: sebesar bagian video yang keluar dari layar (letterbox tidak ikut dihitung). */
+private fun clampVideoPan(o: Offset, zoom: Float, video: VideoView?, container: IntSize): Offset {
+    val vw = (video?.width ?: container.width).toFloat()
+    val vh = (video?.height ?: container.height).toFloat()
+    val mx = ((vw * zoom - container.width) / 2f).coerceAtLeast(0f)
+    val my = ((vh * zoom - container.height) / 2f).coerceAtLeast(0f)
     return Offset(o.x.coerceIn(-mx, mx), o.y.coerceIn(-my, my))
 }
 
@@ -441,6 +473,15 @@ private class VideoPlayback(autoStart: Boolean = false) {
     var speed by mutableFloatStateOf(1f)
     var muted by mutableStateOf(false)
 
+    /** Zoom video (pinch). Diterapkan ke VideoView lewat scaleX/Y dan translationX/Y. */
+    var zoom by mutableFloatStateOf(1f)
+    var pan by mutableStateOf(Offset.Zero)
+
+    fun resetZoom() {
+        zoom = 1f
+        pan = Offset.Zero
+    }
+
     fun toggle() {
         paused = !paused
         if (paused) view?.pause() else play()
@@ -497,54 +538,76 @@ private fun AutoHideControls(visible: Boolean, playback: VideoPlayback, onHide: 
     }
 }
 
-/** Garis waktu, putar/jeda, kecepatan, dan mute di bar bawah supaya ikut tersembunyi bersamanya. */
+/**
+ * Putar/jeda, garis waktu, kecepatan, dan mute dalam satu baris tipis di bar bawah supaya ikut
+ * tersembunyi bersamanya. Slider digambar sendiri: thumb bawaan Material 3 berupa batang tinggi 44 dp
+ * dan track 16 dp, terlalu besar di atas video (apalagi landscape).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun VideoControls(playback: VideoPlayback) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                formatDuration(playback.position.toLong()),
-                color = Color.White,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(start = 8.dp),
-            )
-            Slider(
-                value = playback.position.toFloat(),
-                onValueChange = {
-                    playback.scrubbing = true
-                    playback.seekTo(it.toInt())
-                },
-                onValueChangeFinished = { playback.scrubbing = false },
-                valueRange = 0f..playback.duration.coerceAtLeast(1).toFloat(),
-                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White),
-                modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-            )
-            Text(
-                formatDuration(playback.duration.toLong()),
-                color = Color.White,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(end = 8.dp),
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton({ playback.toggle() }, Modifier.size(40.dp)) {
+            Icon(
+                if (playback.paused) Ic.Play else Ic.Pause,
+                if (playback.paused) "Putar" else "Jeda",
+                Modifier.size(22.dp),
+                tint = Color.White,
             )
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ playback.toggle() }) {
-                Icon(
-                    if (playback.paused) Ic.Play else Ic.Pause,
-                    if (playback.paused) "Putar" else "Jeda",
-                    tint = Color.White,
+        Text(formatDuration(playback.position.toLong()), color = Color.White, fontSize = 11.sp)
+        Slider(
+            value = playback.position.toFloat(),
+            onValueChange = {
+                playback.scrubbing = true
+                playback.seekTo(it.toInt())
+            },
+            onValueChangeFinished = { playback.scrubbing = false },
+            valueRange = 0f..playback.duration.coerceAtLeast(1).toFloat(),
+            thumb = {
+                Box(
+                    Modifier
+                        .size(if (playback.scrubbing) 16.dp else 12.dp)
+                        .background(Color.White, CircleShape),
                 )
-            }
-            Spacer(Modifier.weight(1f))
-            TextButton({ playback.nextSpeed() }) {
-                Text("${playback.speed.toString().removeSuffix(".0")}x", color = Color.White)
-            }
-            IconButton({ playback.toggleMute() }) {
-                Icon(
-                    if (playback.muted) Ic.Muted else Ic.Volume,
-                    if (playback.muted) "Nyalakan suara" else "Matikan suara",
-                    tint = Color.White,
-                )
-            }
+            },
+            track = { st ->
+                val span = (st.valueRange.endInclusive - st.valueRange.start).coerceAtLeast(1f)
+                val fraction = ((st.value - st.valueRange.start) / span).coerceIn(0f, 1f)
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.3f)),
+                ) {
+                    Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Color.White))
+                }
+            },
+            modifier = Modifier.weight(1f).height(32.dp).padding(horizontal = 10.dp),
+        )
+        Text(formatDuration(playback.duration.toLong()), color = Color.White, fontSize = 11.sp)
+        Text(
+            "${playback.speed.toString().removeSuffix(".0")}x",
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier
+                .padding(start = 6.dp)
+                .clip(CircleShape)
+                .clickable { playback.nextSpeed() }
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+        )
+        IconButton({ playback.toggleMute() }, Modifier.size(40.dp)) {
+            Icon(
+                if (playback.muted) Ic.Muted else Ic.Volume,
+                if (playback.muted) "Nyalakan suara" else "Matikan suara",
+                Modifier.size(20.dp),
+                tint = Color.White,
+            )
         }
     }
 }
@@ -590,7 +653,10 @@ private fun VideoGestures(playback: VideoPlayback, onTap: () -> Unit) {
                 detectTapGestures(
                     onTap = { tap() },
                     onDoubleTap = { p ->
-                        if (p.x < size.width / 2f) {
+                        if (playback.zoom > 1.01f) {
+                            playback.resetZoom()
+                            show("Zoom direset")
+                        } else if (p.x < size.width / 2f) {
                             playback.skip(-SEEK_STEP)
                             show("- 10 detik")
                         } else {
@@ -631,6 +697,33 @@ private fun VideoGestures(playback: VideoPlayback, onTap: () -> Unit) {
                         }
                         show("Volume $percent%")
                     }
+                }
+            }
+            // Paling dalam = paling dulu menerima event: dua jari zoom, satu jari geser saat sudah di-zoom.
+            // Event yang dipakai di sini di-consume, jadi geser kecerahan/volume dan swipe pager tidak ikut jalan.
+            .pointerInput(playback) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.count { it.pressed }
+                        if (pressed >= 2 || (pressed == 1 && playback.zoom > 1.01f)) {
+                            val oldZoom = playback.zoom
+                            val newZoom = (oldZoom * event.calculateZoom()).coerceIn(1f, 5f)
+                            val pan = event.calculatePan()
+                            val q = event.calculateCentroid(useCurrent = true) - Offset(size.width / 2f, size.height / 2f)
+                            val raw = q - (q - playback.pan) * (newZoom / oldZoom) + pan
+                            val clamped = clampVideoPan(raw, newZoom, playback.view, size)
+                            val atEdge = pressed == 1 && abs(clamped.x - raw.x) > 0.5f && abs(pan.x) > abs(pan.y)
+                            playback.zoom = if (newZoom < 1.03f && pressed == 1) 1f else newZoom
+                            playback.pan = if (playback.zoom <= 1.001f) Offset.Zero else clamped
+                            if (pressed >= 2 && abs(newZoom - oldZoom) > 0.001f) {
+                                show("Zoom ${"%.1f".format(playback.zoom)}x")
+                            }
+                            if (!atEdge) event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+                    if (playback.zoom < 1.03f) playback.resetZoom()
                 }
             },
         contentAlignment = Alignment.Center,
@@ -747,6 +840,11 @@ private fun VideoPage(
                 // Layar tetap menyala selama video berjalan.
                 frame.keepScreenOn = !playback.paused
                 val video = frame.tag as VideoView
+                // SurfaceView (VideoView) ikut di-scale dengan benar sejak Android 7.
+                video.scaleX = playback.zoom
+                video.scaleY = playback.zoom
+                video.translationX = playback.pan.x
+                video.translationY = playback.pan.y
                 if (video.getTag(VIDEO_SRC_TAG) != s) {
                     video.setTag(VIDEO_SRC_TAG, s)
                     when (s) {
@@ -798,10 +896,10 @@ fun ExternalViewer(uri: Uri, isVideo: Boolean, name: String, onClose: () -> Unit
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.45f))
+                    .background(TopScrim)
                     .statusBarsPadding()
                     .displayCutoutPadding()
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                    .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClose) { Icon(Ic.Back, "Kembali", tint = Color.White) }
@@ -815,9 +913,10 @@ fun ExternalViewer(uri: Uri, isVideo: Boolean, name: String, onClose: () -> Unit
             AnimatedVisibility(chrome, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
                 Box(
                     Modifier
-                        .background(Color.Black.copy(alpha = 0.45f))
+                        .background(BottomScrim)
                         .navigationBarsPadding()
-                        .displayCutoutPadding(),
+                        .displayCutoutPadding()
+                        .padding(top = 12.dp, bottom = 4.dp),
                 ) { VideoControls(playback) }
             }
         }

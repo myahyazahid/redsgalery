@@ -37,8 +37,14 @@ data class Media(
 /** Id album semu untuk "Favorit" (bukan folder asli). */
 const val FAVORITES_ID = Long.MIN_VALUE
 
-fun List<Media>.inAlbum(bucketId: Long): List<Media> =
-    filter { if (bucketId == FAVORITES_ID) it.favorite else it.bucketId == bucketId }
+/** Id album semu "Semua": seluruh foto dan video tanpa filter. */
+const val ALL_ID = Long.MIN_VALUE + 1
+
+fun List<Media>.inAlbum(bucketId: Long): List<Media> = when (bucketId) {
+    ALL_ID -> this
+    FAVORITES_ID -> filter { it.favorite }
+    else -> filter { it.bucketId == bucketId }
+}
 
 data class Album(val id: Long, val name: String, val cover: Media, val count: Int)
 

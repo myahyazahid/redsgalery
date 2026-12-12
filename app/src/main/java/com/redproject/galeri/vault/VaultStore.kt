@@ -21,6 +21,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.UUID
 
 data class VaultEntry(
@@ -195,6 +197,88 @@ class VaultStore(private val ctx: Context) {
         val f = File(d, fileName.replace('/', '_'))
         FileOutputStream(f).use { out -> FileInputStream(File(dir, "${e.id}.dat")).use { crypto.decrypt(it, out) } }
         f
+    }
+
+    /**
+     * Tulis seluruh isi brankas ke [output] sebagai satu berkas backup berpassword (lihat [VaultBackup]).
+     * Tidak butuh brankas terbuka di layar: dibaca langsung dari index. Mengembalikan jumlah item.
+     */
+    suspend fun exportBackup(output: OutputStream, progress: (Int, Int) -> Unit): Int = withContext(Dispatchers.IO) {
+        val list = mutex.withLock { readIndex() }.filter { File(dir, "${it.id}.dat").exists() }
+        val data = VaultBackup.openWriter(output)
+        data.use {
+            val index = JSONArray().also { arr -> list.forEach { e -> arr.put(e.toJson()) } }
+                .toString().toByteArray(Charsets.UTF_8)
+            data.writeInt(VaultBackup.CONTENT_VERSION)
+            data.writeInt(index.size)
+            data.write(index)
+            list.forEachIndexed { i, e ->
+                withContext(Dispatchers.Main) { progress(i + 1, list.size) }
+                data.writeUTF(e.id)
+                val body = FrameOutputStream(data)
+                FileInputStream(File(dir, "${e.id}.dat")).use { crypto.decrypt(it, body) }
+                body.end()
+                val thm = File(dir, "${e.id}.thm")
+                data.writeBoolean(thm.exists())
+                if (thm.exists()) {
+                    val t = FrameOutputStream(data)
+                    FileInputStream(thm).use { crypto.decrypt(it, t) }
+                    t.end()
+                }
+            }
+        }
+        list.size
+    }
+
+    /**
+     * Pulihkan dari berkas backup: tiap item dienkripsi ulang dengan kunci Keystore HP ini.
+     * Item yang id-nya sudah ada di brankas dilewati, jadi aman dipulihkan berkali-kali.
+     * Index baru ditulis setelah seluruh berkas terbaca dan terverifikasi; kalau gagal, semua dibatalkan.
+     * Mengembalikan (jumlah ditambahkan, jumlah dilewati).
+     */
+    suspend fun importBackup(input: InputStream, progress: (Int, Int) -> Unit): Pair<Int, Int> {
+        val added = ArrayList<VaultEntry>()
+        var skipped = 0
+        withContext(Dispatchers.IO) {
+            var writing: String? = null
+            try {
+                val data = VaultBackup.openReader(input)
+                require(data.readInt() == VaultBackup.CONTENT_VERSION) { "Versi isi backup tidak dikenal" }
+                val size = data.readInt()
+                require(size in 2..64 * 1024 * 1024) { "Backup rusak" }
+                val index = ByteArray(size).also { data.readFully(it) }
+                val arr = JSONArray(String(index, Charsets.UTF_8))
+                val list = (0 until arr.length()).map { VaultEntry.fromJson(arr.getJSONObject(it)) }
+                val byId = list.associateBy { it.id }
+                val existing = mutex.withLock { readIndex() }.map { it.id }.toMutableSet()
+                repeat(list.size) { i ->
+                    withContext(Dispatchers.Main) { progress(i + 1, list.size) }
+                    val id = data.readUTF()
+                    val e = byId[id] ?: error("Backup rusak")
+                    val skip = !existing.add(id)
+                    if (!skip) writing = id
+                    val body = FrameInputStream(data)
+                    if (!skip) FileOutputStream(File(dir, "$id.dat")).use { out -> crypto.encrypt(body, out); out.fd.sync() }
+                    body.drain()
+                    if (data.readBoolean()) {
+                        val t = FrameInputStream(data)
+                        if (!skip) FileOutputStream(File(dir, "$id.thm")).use { out -> crypto.encrypt(t, out) }
+                        t.drain()
+                    }
+                    if (skip) skipped++ else added += e
+                    writing = null
+                }
+                // Baca sampai habis: memastikan potongan terakhir (penanda akhir) ada dan asli.
+                require(data.read() == -1) { "Backup rusak" }
+                mutex.withLock { writeIndex(readIndex() + added) }
+            } catch (ex: Exception) {
+                writing?.let(::deleteFiles)
+                added.forEach { deleteFiles(it.id) }
+                throw ex
+            }
+        }
+        if (unlocked) entries = (entries + added).sortedByDescending { it.date }
+        return added.size to skipped
     }
 
     private fun readIndex(): List<VaultEntry> {

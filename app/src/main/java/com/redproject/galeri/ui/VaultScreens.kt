@@ -1,6 +1,8 @@
 package com.redproject.galeri.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -20,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +38,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import com.redproject.galeri.data.inAlbum
+import com.redproject.galeri.data.Album
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -44,6 +51,9 @@ import com.redproject.galeri.AppState
 import com.redproject.galeri.Screen
 import com.redproject.galeri.Source
 import com.redproject.galeri.vault.VaultImage
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -55,6 +65,16 @@ fun VaultScreen(state: AppState) {
     var settings by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
+
+    // Pemilih berkas sistem membuat aplikasi "ditinggalkan"; jangan kunci brankas selama itu.
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        state.suppressAutoLock = false
+        if (uri != null) state.exportVault(uri)
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        state.suppressAutoLock = false
+        if (uri != null) state.importVault(uri)
+    }
 
     BackHandler(enabled = selecting) { state.vaultSelection = emptySet() }
 
@@ -152,10 +172,37 @@ fun VaultScreen(state: AppState) {
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Cara membuka: ketuk judul \"Galeri\" 5 kali dengan cepat. Kalau kode salah, aplikasi diam-diam kembali ke galeri biasa.",
+                    "Cara membuka: ketuk 5 kali judul \"Galeri\" atau nama album (di dalam album), atau tekan lama. " +
+                        "Kalau kode salah, aplikasi diam-diam kembali ke galeri biasa.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Spacer(Modifier.height(16.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(16.dp))
+                Text("Backup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Simpan seluruh isi brankas ke satu berkas terenkripsi. Simpan di Drive atau PC, lalu pulihkan " +
+                        "di HP mana pun lewat aplikasi ini. Tanpa backup, isi brankas hilang kalau aplikasi di-uninstall.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(4.dp))
+                TextButton(
+                    enabled = entries.isNotEmpty(),
+                    onClick = {
+                        settings = false
+                        state.suppressAutoLock = true
+                        val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                        exportLauncher.launch("brankas-$stamp.gvb")
+                    },
+                ) { Text("Ekspor backup") }
+                TextButton(onClick = {
+                    settings = false
+                    state.suppressAutoLock = true
+                    importLauncher.launch(arrayOf("*/*"))
+                }) { Text("Pulihkan dari backup") }
             }
         }
     }
@@ -176,38 +223,87 @@ fun VaultScreen(state: AppState) {
     }
 }
 
-/** Pilih item galeri untuk dipindah ke brankas. */
+/**
+ * Pilih item galeri untuk dipindah ke brankas: mulai dari daftar album ("Semua", "Favorit", folder),
+ * masuk ke satu album, lalu centang item. Pilihan tetap tersimpan saat pindah album, jadi bisa
+ * mengumpulkan dari beberapa album sekaligus sebelum menekan Sembunyikan.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VaultPickScreen(state: AppState) {
     var sel by remember { mutableStateOf(emptySet<Long>()) }
-    val items = state.visibleMedia
-    val gridState = rememberLazyGridState()
+    var album by remember { mutableStateOf<Album?>(null) }
+    val all = state.visibleMedia
+    val albums = rememberAlbumList(state)
+    val albumsGrid = rememberLazyGridState()
+    val open = album
+    val items = remember(all, open?.id) { if (open == null) emptyList() else all.inAlbum(open.id) }
+    val itemsGrid = remember(open?.id) { LazyGridState() }
+
+    BackHandler(enabled = open != null) { album = null }
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (sel.isEmpty()) "Pilih item" else "${sel.size} dipilih") },
-                navigationIcon = { IconButton({ state.pop() }) { Icon(Ic.Close, "Batal") } },
+                title = {
+                    Column {
+                        Text(open?.name ?: "Pilih album", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            when {
+                                sel.isNotEmpty() -> "${sel.size} dipilih"
+                                open == null -> "Pilih kategori dulu"
+                                else -> "Ketuk untuk mencentang"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (sel.isNotEmpty()) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                navigationIcon = {
+                    if (open != null) IconButton({ album = null }) { Icon(Ic.Back, "Kembali ke daftar album") }
+                    else IconButton({ state.pop() }) { Icon(Ic.Close, "Batal") }
+                },
                 actions = {
+                    if (open != null && items.isNotEmpty()) {
+                        val ids = remember(items) { items.map { it.id }.toSet() }
+                        val allPicked = sel.containsAll(ids)
+                        IconButton({ sel = if (allPicked) sel - ids else sel + ids }) {
+                            Icon(Ic.SelectAll, if (allPicked) "Batalkan pilih semua di album ini" else "Pilih semua di album ini")
+                        }
+                    }
                     TextButton(
                         enabled = sel.isNotEmpty(),
-                        onClick = { state.hide(items.filter { it.id in sel }) },
+                        onClick = { state.hide(all.filter { it.id in sel }) },
                     ) { Text("Sembunyikan") }
                 },
             )
         },
         snackbarHost = { SnackbarHost(state.snackbar) },
     ) { pad ->
-        if (items.isEmpty()) EmptyText("Belum ada foto", pad)
-        else MediaGrid(
-            items = items,
-            gridState = gridState,
-            grouped = true,
-            selection = sel,
-            onOpen = {},
-            onSelect = { sel = it },
-            contentPadding = pad,
-            alwaysSelect = true,
-        )
+        when {
+            open == null && albums.isEmpty() -> EmptyText("Belum ada album", pad)
+            open == null -> AlbumGrid(
+                albums = albums,
+                gridState = albumsGrid,
+                pad = pad,
+                note = { a ->
+                    val n = if (sel.isEmpty()) 0 else all.inAlbum(a.id).count { it.id in sel }
+                    if (n > 0) "$n dari ${a.count} dipilih" else null
+                },
+                onOpen = { album = it },
+            )
+            items.isEmpty() -> EmptyText("Album ini kosong", pad)
+            else -> MediaGrid(
+                items = items,
+                gridState = itemsGrid,
+                grouped = true,
+                selection = sel,
+                onOpen = {},
+                onSelect = { sel = it },
+                contentPadding = pad,
+                alwaysSelect = true,
+            )
+        }
     }
 }
